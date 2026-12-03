@@ -5,6 +5,26 @@ Fork of [Mongey/terraform-provider-kafka](https://github.com/Mongey/terraform-pr
 
 A [Terraform][1] plugin for managing [Apache Kafka][2].
 
+## What this fork adds
+
+Same resources, data sources and state format as upstream — switching is a
+`source` change plus `terraform state replace-provider`; see the
+[Migrating from Mongey/kafka](docs/guides/migrating-from-mongey.md) guide.
+
+| Feature | Mongey/kafka | armitageee/kafka |
+| --- | --- | --- |
+| Topics, ACLs, quotas, SCRAM credentials | yes | yes |
+| TLS, SASL/PLAIN, SASL/SCRAM, OAuth2/OIDC, AWS IAM (MSK) | yes | yes |
+| Kerberos (SASL/GSSAPI) | no | yes |
+| `kafka_broker_config` resource + data source (dynamic broker configs) | no | yes |
+| Topic adoption on create (`adopt_existing`) | no | yes |
+| List resources (query) for topics, ACLs, quotas, SCRAM | no | yes |
+| Plugin protocol | 5 (SDKv2) | 6 (Framework) since 0.18.0 |
+| Releases | up to 0.13.2 | 0.14.0 and up |
+
+Tested in CI on Terraform and OpenTofu against Kafka 3.x and 4.x, plus a
+Kerberos end-to-end suite (MIT KDC + SASL/GSSAPI Kafka in Docker).
+
 ## Contents
 
 * [Installation](#installation)
@@ -14,6 +34,7 @@ A [Terraform][1] plugin for managing [Apache Kafka][2].
   * [`kafka_topic`](#kafka_topic)
   * [`kafka_acl`](#kafka_acl)
   * [`kafka_quota`](#kafka_quota)
+* [Migrating from Mongey/kafka](docs/guides/migrating-from-mongey.md)
 * [Requirements](#requirements)
 
 ## Installation
