@@ -2,10 +2,13 @@ name: release
 
 # Tag vX.Y.Z → signed GitHub Release → Terraform Registry (webhook).
 # Secrets: GPG_PRIVATE_KEY (armored RSA key), PASSPHRASE.
+# workflow_dispatch is how release-bump.yml starts this workflow: a tag pushed
+# with GITHUB_TOKEN does not fire the tag-push event. Dispatch on a tag ref.
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -14,6 +17,11 @@ jobs:
   goreleaser:
     runs-on: ubuntu-latest
     steps:
+      - name: Require a tag ref
+        if: ${{ github.ref_type != 'tag' }}
+        run: |
+          echo "::error::release must run on a tag: push a v* tag or dispatch on a tag ref (or use release-bump)."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
