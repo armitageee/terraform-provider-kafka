@@ -31,7 +31,9 @@ directory with a `cluster.hcl`, nothing else changes.
 
 ## Quick start
 
-Prerequisites: Docker, Terragrunt 1.x and Terraform or OpenTofu.
+Prerequisites: Docker, Terragrunt 1.2+ and Terraform or OpenTofu.
+(Developed and verified against Terragrunt 1.2.4 / OpenTofu 1.13.1 /
+Terraform 1.16.5.)
 
 ```sh
 # 1. Start the local clusters
@@ -68,6 +70,15 @@ time terragrunt run --all --non-interactive --filter 'perf/...' -- plan
 Adjust the count with the `generated.count` input. A plan over 1500 topics
 mostly measures refresh time — that is where provider-side batching (or its
 absence) shows up.
+
+## Querying and importing existing topics
+
+[query/README.md](query/README.md) shows how to use `terraform query`
+(Terraform >= 1.14) with the provider's list resources: explore what exists
+in a cluster, generate `import` blocks plus full resource configuration for
+existing topics (`Plan: 1500 to import, 0 to add, 0 to change, 0 to destroy`
+on the perf cluster), and turn live cluster state into Terragrunt `topics`
+inputs with `jq`.
 
 ## Notes
 
