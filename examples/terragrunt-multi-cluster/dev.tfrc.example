@@ -1,0 +1,16 @@
+# Copy to dev.tfrc, fix the path in dev_overrides to point at this
+# repository, then run Terragrunt with TF_CLI_CONFIG_FILE=dev.tfrc.
+# Used when your registry mirror does not carry armitageee/kafka.
+
+provider_installation {
+  dev_overrides {
+    # absolute path to a directory containing a terraform-provider-kafka binary
+    # (go build -o bin/dev/terraform-provider-kafka .)
+    "registry.terraform.io/armitageee/kafka" = "/path/to/terraform-provider-kafka/bin/dev"
+  }
+
+  network_mirror {
+    url     = "https://terraform-mirror.yandexcloud.net/"
+    include = ["registry.terraform.io/*/*", "registry.opentofu.org/*/*"]
+  }
+}
