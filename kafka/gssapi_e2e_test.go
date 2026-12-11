@@ -1,6 +1,7 @@
 package kafka
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
 	"testing"
@@ -18,11 +19,24 @@ func TestGSSAPIE2E(t *testing.T) {
 		t.Skip("set GSSAPI_E2E=1 (see e2e/gssapi/docker-compose.yaml)")
 	}
 	brokers := []string{os.Getenv("KAFKA_BOOTSTRAP")}
+	keytabContent := ""
+	if p := os.Getenv("GSSAPI_E2E_KEYTAB"); p != "" {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read e2e keytab: %v", err)
+		}
+		keytabContent = base64.StdEncoding.EncodeToString(raw)
+	}
 
 	cases := map[string]GSSAPIConfig{
 		"keytab": {
 			Principal:       "terraform/ci@EXAMPLE.TEST",
 			KeyTabPath:      os.Getenv("GSSAPI_E2E_KEYTAB"),
+			DisablePAFXFAST: true,
+		},
+		"keytab content (base64)": {
+			Principal:       "terraform/ci@EXAMPLE.TEST",
+			KeyTabContent:   keytabContent,
 			DisablePAFXFAST: true,
 		},
 		"password, realm from krb5.conf": {

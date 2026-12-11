@@ -263,9 +263,10 @@ provider "kafka" {
 
 Use `sasl_mechanism = "gssapi"` for clusters secured with Kerberos (MIT KDC, Active Directory, Cloudera/CDP). The credential source is picked in this order:
 
-1. **Keytab** — `sasl_gssapi_keytab_path` is set (recommended for CI).
-2. **Password** — `sasl_gssapi_password` is set.
-3. **Credentials cache** — otherwise; e.g. after `kinit`. Path: `sasl_gssapi_ccache_path`, then `$KRB5CCNAME`, then `/tmp/krb5cc_<uid>`. Only `FILE:` caches are supported.
+1. **Keytab file** — `sasl_gssapi_keytab_path` is set.
+2. **Keytab content** — `sasl_gssapi_keytab_content` is set (base64-encoded keytab, written to a private temporary file on first connection).
+3. **Password** — `sasl_gssapi_password` is set.
+4. **Credentials cache** — otherwise; e.g. after `kinit`. Path: `sasl_gssapi_ccache_path`, then `$KRB5CCNAME`, then `/tmp/krb5cc_<uid>`. Only `FILE:` caches are supported.
 
 The realm and user name come from `sasl_gssapi_principal` (`primary[/instance]@REALM`). With a credentials cache the principal can be omitted — it is read from the cache. If the principal has no realm, `default_realm` from krb5.conf is used.
 
@@ -284,6 +285,32 @@ provider "kafka" {
   sasl_gssapi_kerberos_config_path = "/etc/krb5.conf"
 }
 ```
+
+### Keytab from content (no `local` resource, no keytab in state)
+
+Use `sasl_gssapi_keytab_content` when the keytab comes from a secret store or `filebase64()` and you do not want to manage it with `local_sensitive_file` (which stores the keytab in `terraform.tfstate`):
+
+```terraform
+ephemeral "vault_kv_secret_v2" "keytab" {
+  mount = "secret"
+  name  = "kafka/terraform"
+}
+
+provider "kafka" {
+  bootstrap_servers = ["broker1.example.com:9093"]
+  tls_enabled       = true
+  ca_cert           = file("ca.pem")
+
+  sasl_mechanism                   = "gssapi"
+  sasl_gssapi_service_name         = "kafka"
+  sasl_gssapi_principal            = "terraform/ci@EXAMPLE.COM"
+  sasl_gssapi_keytab_content       = ephemeral.vault_kv_secret_v2.keytab.data["keytab_b64"]
+  sasl_gssapi_kerberos_config_path = "/etc/krb5.conf"
+}
+```
+
+- Ephemeral resources require Terraform 1.10+ or OpenTofu 1.10+ and a secret provider that supports them (for example `hashicorp/vault` >= 4.5). Ephemeral values are excluded from both plan files and state. Regular (non-ephemeral) data sources can also feed `sasl_gssapi_keytab_content`, but those still store their payload in state.
+- The value is standard base64 (padded or unpadded; `filebase64()` output works as-is). It is decoded lazily on first connection and written to a `0600` file inside a `0700` temporary directory. The file stays for the lifetime of the provider process because sarama re-reads the keytab for each broker connection; temporary directories are cleaned up when the CI container or host cleans `/tmp`.
 
 ### Credentials cache (developer laptop)
 

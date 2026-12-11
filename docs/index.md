@@ -177,8 +177,9 @@ provider "kafka" {
 - `sasl_gssapi_ccache_path` (String) Credentials cache used when neither keytab nor password is set (e.g. after `kinit`). Defaults to `$KRB5CCNAME`, then `/tmp/krb5cc_<uid>`. Only `FILE:` caches are supported.
 - `sasl_gssapi_disable_pafxfast` (Boolean) Disable PA-FX-FAST. Required for Active Directory and most KDCs that do not support it.
 - `sasl_gssapi_kerberos_config_path` (String) Path to krb5.conf. Defaults to `$KRB5_CONFIG`, then `/etc/krb5.conf`.
-- `sasl_gssapi_keytab_path` (String) Path to a keytab. When set, keytab authentication is used.
-- `sasl_gssapi_password` (String, Sensitive) Kerberos password. Used when no keytab is set.
+- `sasl_gssapi_keytab_content` (String, Sensitive) Base64-encoded keytab content (e.g. from an ephemeral Vault secret or `filebase64()`). Decoded to a private temporary file (0600) on first connection when `sasl_gssapi_keytab_path` is not set.
+- `sasl_gssapi_keytab_path` (String) Path to a keytab. Takes precedence over `sasl_gssapi_keytab_content`. When either is set, keytab authentication is used.
+- `sasl_gssapi_password` (String, Sensitive) Kerberos password. Used when neither keytab path nor keytab content is set.
 - `sasl_gssapi_principal` (String) Client principal, e.g. `terraform/ci@EXAMPLE.COM`. Username and realm are taken from it. With a credentials cache it may be omitted (read from the cache).
 - `sasl_gssapi_realm` (String) Kerberos realm. Defaults to the principal's realm, the credentials cache, then `default_realm` in krb5.conf.
 - `sasl_gssapi_service_name` (String) Kerberos service name of the brokers (the `primary` of their principal), when using sasl mechanism gssapi.

@@ -40,8 +40,15 @@ func TestProviderSchemas(t *testing.T) {
 	if v := schemas.ResourceSchemas["kafka_acl"].Version; v != 1 {
 		t.Errorf("kafka_acl schema version = %d, want 1 (state upgrade from 0)", v)
 	}
-	if n := len(schemas.Provider.Block.Attributes); n != 38 {
-		t.Errorf("provider has %d attributes, want 38", n)
+	if n := len(schemas.Provider.Block.Attributes); n != 39 {
+		t.Errorf("provider has %d attributes, want 39", n)
+	}
+	for _, a := range schemas.Provider.Block.Attributes {
+		if a.Name == "sasl_gssapi_keytab_content" {
+			if !a.Sensitive || !a.Optional || a.Required {
+				t.Errorf("sasl_gssapi_keytab_content must be optional and sensitive, got %+v", a)
+			}
+		}
 	}
 
 	ids, err := srv.GetResourceIdentitySchemas(ctx, &tfprotov6.GetResourceIdentitySchemasRequest{})

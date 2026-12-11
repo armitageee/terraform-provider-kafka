@@ -2,13 +2,20 @@ package kafka
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/IBM/sarama"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/jcmturner/gokrb5/v8/keytab"
 )
 
 // gssapiSaramaConfig builds the full sarama config through the provider path
@@ -164,6 +171,177 @@ func TestGSSAPIPasswordIsMasked(t *testing.T) {
 	c := &Config{BootstrapServers: &brokers, SASLGSSAPI: GSSAPIConfig{Password: "s3cret"}}
 	if got := c.copyWithMaskedSensitiveValues().SASLGSSAPI.Password; got != "*****" {
 		t.Fatalf("password not masked: %q", got)
+	}
+}
+
+func writeTestKeytab(t *testing.T) (string, []byte) {
+	t.Helper()
+	kt := keytab.New()
+	if err := kt.AddEntry("terraform/ci", "EXAMPLE.COM", "s3cret", time.Now(), 1, 18); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := kt.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(raw), raw
+}
+
+func TestGSSAPIKeytabContent(t *testing.T) {
+	encoded, raw := writeTestKeytab(t)
+	kc, err := gssapiSaramaConfig(t, GSSAPIConfig{
+		Principal:          "terraform/ci@EXAMPLE.COM",
+		KeyTabContent:      encoded,
+		KerberosConfigPath: "/etc/krb5.conf",
+		DisablePAFXFAST:    true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := kc.Net.SASL.GSSAPI
+	if g.AuthType != sarama.KRB5_KEYTAB_AUTH || g.KeyTabPath == "" {
+		t.Fatalf("want keytab auth from content, got %+v", g)
+	}
+	info, err := os.Stat(g.KeyTabPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("keytab permissions = %o, want 600", info.Mode().Perm())
+	}
+	if dirInfo, err := os.Stat(filepath.Dir(g.KeyTabPath)); err != nil || dirInfo.Mode().Perm() != 0o700 {
+		t.Errorf("keytab dir permissions = %v (%v), want 700", dirInfo, err)
+	}
+	loaded, err := keytab.Load(g.KeyTabPath)
+	if err != nil {
+		t.Fatalf("materialized keytab is not readable by gokrb5: %v", err)
+	}
+	if len(loaded.Entries) != 1 || loaded.Entries[0].Principal.String() != "terraform/ci@EXAMPLE.COM" {
+		t.Fatalf("unexpected keytab entries: %+v", loaded.Entries)
+	}
+	if got, err := os.ReadFile(g.KeyTabPath); err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("materialized keytab bytes differ: %v", err)
+	}
+}
+
+func TestGSSAPIKeytabContentUnpaddedBase64(t *testing.T) {
+	encoded, raw := writeTestKeytab(t)
+	kc, err := gssapiSaramaConfig(t, GSSAPIConfig{
+		Principal:     "terraform/ci@EXAMPLE.COM",
+		KeyTabContent: strings.TrimRight(encoded, "="),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(kc.Net.SASL.GSSAPI.KeyTabPath); err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("unpadded base64 keytab mismatch: %v", err)
+	}
+}
+
+func TestGSSAPIKeytabPathWinsOverContent(t *testing.T) {
+	encoded, _ := writeTestKeytab(t)
+	kc, err := gssapiSaramaConfig(t, GSSAPIConfig{
+		Principal:     "terraform/ci@EXAMPLE.COM",
+		KeyTabPath:    "/k.keytab",
+		KeyTabContent: encoded,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := kc.Net.SASL.GSSAPI.KeyTabPath; got != "/k.keytab" {
+		t.Fatalf("explicit keytab path must win, got %q", got)
+	}
+}
+
+func TestGSSAPIKeytabContentWinsOverPassword(t *testing.T) {
+	encoded, _ := writeTestKeytab(t)
+	kc, err := gssapiSaramaConfig(t, GSSAPIConfig{
+		Principal:     "terraform/ci@EXAMPLE.COM",
+		Password:      "x",
+		KeyTabContent: encoded,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kc.Net.SASL.GSSAPI.AuthType != sarama.KRB5_KEYTAB_AUTH {
+		t.Fatalf("keytab content must take precedence over password, got %d", kc.Net.SASL.GSSAPI.AuthType)
+	}
+}
+
+func TestGSSAPIKeytabContentInvalidBase64(t *testing.T) {
+	_, err := GSSAPIConfig{Principal: "a@B", KeyTabContent: "!!!not-base64!!!"}.saramaConfig()
+	if err == nil || !strings.Contains(err.Error(), "sasl_gssapi_keytab_content") || !strings.Contains(err.Error(), "base64") {
+		t.Fatalf("want base64 error naming sasl_gssapi_keytab_content, got %v", err)
+	}
+
+	_, err = GSSAPIConfig{Principal: "a@B", KeyTabContent: "   "}.saramaConfig()
+	if err == nil || !strings.Contains(err.Error(), "empty keytab") {
+		t.Fatalf("want empty keytab error, got %v", err)
+	}
+}
+
+func TestGSSAPIKeytabContentIsMasked(t *testing.T) {
+	encoded, _ := writeTestKeytab(t)
+	brokers := []string{"localhost:9092"}
+	c := &Config{BootstrapServers: &brokers, SASLGSSAPI: GSSAPIConfig{KeyTabContent: encoded, Password: "s3cret"}}
+	masked := c.copyWithMaskedSensitiveValues().SASLGSSAPI
+	if masked.KeyTabContent != "*****" {
+		t.Fatalf("keytab content not masked: %q", masked.KeyTabContent)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", c.copyWithMaskedSensitiveValues()), encoded) {
+		t.Fatal("base64 keytab leaked into masked config log output")
+	}
+}
+
+func TestConfigKeytabContentMaterializedOnce(t *testing.T) {
+	encoded, _ := writeTestKeytab(t)
+	brokers := []string{"localhost:9092"}
+	c := &Config{
+		BootstrapServers: &brokers,
+		SASLMechanism:    "gssapi",
+		SASLGSSAPI:       GSSAPIConfig{Principal: "terraform/ci@EXAMPLE.COM", KeyTabContent: encoded},
+	}
+	kc1, err := c.newKafkaConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kc2, err := c.newKafkaConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, p2 := kc1.Net.SASL.GSSAPI.KeyTabPath, kc2.Net.SASL.GSSAPI.KeyTabPath
+	if p1 == "" || p1 != p2 {
+		t.Fatalf("expected one cached temp keytab per Config, got %q then %q", p1, p2)
+	}
+	if _, err := os.Stat(p1); err != nil {
+		t.Fatalf("cached keytab must remain readable for broker re-authentication: %v", err)
+	}
+}
+
+func TestBuildConfigGSSAPIKeytabContent(t *testing.T) {
+	ctx := context.Background()
+	brokers, _ := types.ListValueFrom(ctx, types.StringType, []string{"localhost:9092"})
+
+	t.Setenv("KAFKA_SASL_GSSAPI_KEYTAB_CONTENT", "from-env")
+	var diags diag.Diagnostics
+	c := buildConfig(ctx, providerModel{BootstrapServers: brokers}, &diags)
+	if diags.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+	if c.SASLGSSAPI.KeyTabContent != "from-env" {
+		t.Fatalf("env KAFKA_SASL_GSSAPI_KEYTAB_CONTENT not applied: %q", c.SASLGSSAPI.KeyTabContent)
+	}
+
+	diags = diag.Diagnostics{}
+	c = buildConfig(ctx, providerModel{
+		BootstrapServers:        brokers,
+		SaslGssapiKeytabContent: types.StringValue("from-hcl"),
+	}, &diags)
+	if diags.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+	if c.SASLGSSAPI.KeyTabContent != "from-hcl" {
+		t.Fatalf("provider attribute must override env, got %q", c.SASLGSSAPI.KeyTabContent)
 	}
 }
 
