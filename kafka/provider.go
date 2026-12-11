@@ -57,6 +57,7 @@ type providerModel struct {
 	SaslGssapiCcachePath                   types.String `tfsdk:"sasl_gssapi_ccache_path"`
 	SaslGssapiDisablePafxfast              types.Bool   `tfsdk:"sasl_gssapi_disable_pafxfast"`
 	SaslGssapiKerberosConfigPath           types.String `tfsdk:"sasl_gssapi_kerberos_config_path"`
+	SaslGssapiKeytabContent                types.String `tfsdk:"sasl_gssapi_keytab_content"`
 	SaslGssapiKeytabPath                   types.String `tfsdk:"sasl_gssapi_keytab_path"`
 	SaslGssapiPassword                     types.String `tfsdk:"sasl_gssapi_password"`
 	SaslGssapiPrincipal                    types.String `tfsdk:"sasl_gssapi_principal"`
@@ -104,8 +105,9 @@ func (p *KafkaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp
 		"sasl_gssapi_ccache_path":                     pschema.StringAttribute{Optional: true, Description: "Credentials cache used when neither keytab nor password is set (e.g. after `kinit`). Defaults to `$KRB5CCNAME`, then `/tmp/krb5cc_<uid>`. Only `FILE:` caches are supported."},
 		"sasl_gssapi_disable_pafxfast":                pschema.BoolAttribute{Optional: true, Description: "Disable PA-FX-FAST. Required for Active Directory and most KDCs that do not support it."},
 		"sasl_gssapi_kerberos_config_path":            pschema.StringAttribute{Optional: true, Description: "Path to krb5.conf. Defaults to `$KRB5_CONFIG`, then `/etc/krb5.conf`."},
-		"sasl_gssapi_keytab_path":                     pschema.StringAttribute{Optional: true, Description: "Path to a keytab. When set, keytab authentication is used."},
-		"sasl_gssapi_password":                        pschema.StringAttribute{Optional: true, Sensitive: true, Description: "Kerberos password. Used when no keytab is set."},
+		"sasl_gssapi_keytab_content":                  pschema.StringAttribute{Optional: true, Sensitive: true, Description: "Base64-encoded keytab content (e.g. from an ephemeral Vault secret or `filebase64()`). Decoded to a private temporary file (0600) on first connection when `sasl_gssapi_keytab_path` is not set."},
+		"sasl_gssapi_keytab_path":                     pschema.StringAttribute{Optional: true, Description: "Path to a keytab. Takes precedence over `sasl_gssapi_keytab_content`. When either is set, keytab authentication is used."},
+		"sasl_gssapi_password":                        pschema.StringAttribute{Optional: true, Sensitive: true, Description: "Kerberos password. Used when neither keytab path nor keytab content is set."},
 		"sasl_gssapi_principal":                       pschema.StringAttribute{Optional: true, Description: "Client principal, e.g. `terraform/ci@EXAMPLE.COM`. Username and realm are taken from it. With a credentials cache it may be omitted (read from the cache)."},
 		"sasl_gssapi_realm":                           pschema.StringAttribute{Optional: true, Description: "Kerberos realm. Defaults to the principal's realm, the credentials cache, then `default_realm` in krb5.conf."},
 		"sasl_gssapi_service_name":                    pschema.StringAttribute{Optional: true, Description: "Kerberos service name of the brokers (the `primary` of their principal), when using sasl mechanism gssapi."},
@@ -228,6 +230,7 @@ func buildConfig(ctx context.Context, m providerModel, diags *diag.Diagnostics) 
 			Realm:              str(m.SaslGssapiRealm, "KAFKA_SASL_GSSAPI_REALM", ""),
 			Password:           str(m.SaslGssapiPassword, "KAFKA_SASL_GSSAPI_PASSWORD", ""),
 			KeyTabPath:         str(m.SaslGssapiKeytabPath, "KAFKA_SASL_GSSAPI_KEYTAB_PATH", ""),
+			KeyTabContent:      str(m.SaslGssapiKeytabContent, "KAFKA_SASL_GSSAPI_KEYTAB_CONTENT", ""),
 			CCachePath:         str(m.SaslGssapiCcachePath, "KAFKA_SASL_GSSAPI_CCACHE_PATH", ""),
 			KerberosConfigPath: str(m.SaslGssapiKerberosConfigPath, "KAFKA_SASL_GSSAPI_KRB5_CONF", ""),
 			DisablePAFXFAST:    boolean(m.SaslGssapiDisablePafxfast, "KAFKA_SASL_GSSAPI_DISABLE_PAFXFAST", true),

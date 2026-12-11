@@ -50,6 +50,7 @@ type Config struct {
 	SASLOAuthScopes                        []string
 	SASLGSSAPI                             GSSAPIConfig
 	AdoptExistingTopics                    bool
+	gssapiKeyTabPath                       string
 }
 
 type OAuth2Config interface {
@@ -190,7 +191,19 @@ func (c *Config) newKafkaConfig() (*sarama.Config, error) {
 			}
 			kafkaConfig.Net.SASL.TokenProvider = newOauthbearerTokenProvider(&oauth2Config)
 		case "gssapi":
-			gssapi, err := c.SASLGSSAPI.saramaConfig()
+			g := c.SASLGSSAPI
+			if g.KeyTabPath == "" && g.KeyTabContent != "" {
+				if c.gssapiKeyTabPath == "" {
+					path, err := materializeKeyTab(g.KeyTabContent)
+					if err != nil {
+						return kafkaConfig, err
+					}
+					c.gssapiKeyTabPath = path
+				}
+				g.KeyTabPath = c.gssapiKeyTabPath
+				g.KeyTabContent = ""
+			}
+			gssapi, err := g.saramaConfig()
 			if err != nil {
 				return kafkaConfig, err
 			}
@@ -339,36 +352,35 @@ func newTLSConfig(clientCert, clientKey, caCert, clientKeyPassphrase string) (*t
 }
 
 func (config *Config) copyWithMaskedSensitiveValues() Config {
-	copy := Config{
-		config.BootstrapServers,
-		config.Timeout,
-		config.CACert,
-		config.ClientCert,
-		"*****",
-		"*****",
-		config.KafkaVersion,
-		config.TLSEnabled,
-		config.SkipTLSVerify,
-		config.SASLUsername,
-		"*****",
-		config.SASLMechanism,
-		config.SASLAWSContainerAuthorizationTokenFile,
-		config.SASLAWSContainerCredentialsFullUri,
-		config.SASLAWSRegion,
-		config.SASLAWSRoleArn,
-		"*****",
-		config.SASLAWSProfile,
-		config.SASLAWSAccessKey,
-		"*****",
-		config.SASLAWSToken,
-		config.SASLAWSCredsDebug,
-		config.SASLTokenUrl,
-		config.SASLAWSSharedConfigFiles,
-		config.SASLOAuthScopes,
-		config.SASLGSSAPI.masked(),
-		config.AdoptExistingTopics,
+	return Config{
+		BootstrapServers:                       config.BootstrapServers,
+		Timeout:                                config.Timeout,
+		CACert:                                 config.CACert,
+		ClientCert:                             config.ClientCert,
+		ClientCertKey:                          "*****",
+		ClientCertKeyPassphrase:                "*****",
+		KafkaVersion:                           config.KafkaVersion,
+		TLSEnabled:                             config.TLSEnabled,
+		SkipTLSVerify:                          config.SkipTLSVerify,
+		SASLUsername:                           config.SASLUsername,
+		SASLPassword:                           "*****",
+		SASLMechanism:                          config.SASLMechanism,
+		SASLAWSContainerAuthorizationTokenFile: config.SASLAWSContainerAuthorizationTokenFile,
+		SASLAWSContainerCredentialsFullUri:     config.SASLAWSContainerCredentialsFullUri,
+		SASLAWSRegion:                          config.SASLAWSRegion,
+		SASLAWSRoleArn:                         config.SASLAWSRoleArn,
+		SASLAWSExternalId:                      "*****",
+		SASLAWSProfile:                         config.SASLAWSProfile,
+		SASLAWSAccessKey:                       config.SASLAWSAccessKey,
+		SASLAWSSecretKey:                       "*****",
+		SASLAWSToken:                           "*****",
+		SASLAWSCredsDebug:                      config.SASLAWSCredsDebug,
+		SASLTokenUrl:                           config.SASLTokenUrl,
+		SASLAWSSharedConfigFiles:               config.SASLAWSSharedConfigFiles,
+		SASLOAuthScopes:                        config.SASLOAuthScopes,
+		SASLGSSAPI:                             config.SASLGSSAPI.masked(),
+		AdoptExistingTopics:                    config.AdoptExistingTopics,
 	}
-	return copy
 }
 
 // awsMSKServerlessRegex is compiled once at package level to avoid

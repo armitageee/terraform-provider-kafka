@@ -1,8 +1,10 @@
 package kafka
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/IBM/sarama"
@@ -18,9 +20,10 @@ const (
 // GSSAPIConfig is the provider-level Kerberos (SASL/GSSAPI) configuration.
 //
 // Authentication source, first match wins:
-//   - KeyTabPath set  → keytab (KRB5_KEYTAB_AUTH)
-//   - Password set    → username/password (KRB5_USER_AUTH)
-//   - otherwise       → credentials cache (KRB5_CCACHE_AUTH): CCachePath,
+//   - KeyTabPath set    → keytab file (KRB5_KEYTAB_AUTH)
+//   - KeyTabContent set → base64 keytab written to a private temp file (KRB5_KEYTAB_AUTH)
+//   - Password set      → username/password (KRB5_USER_AUTH)
+//   - otherwise         → credentials cache (KRB5_CCACHE_AUTH): CCachePath,
 //     $KRB5CCNAME or /tmp/krb5cc_<uid>, e.g. after `kinit`.
 //
 // sarama requires Username and Realm for every auth type; they are resolved
@@ -33,6 +36,7 @@ type GSSAPIConfig struct {
 	Realm              string
 	Password           string
 	KeyTabPath         string
+	KeyTabContent      string
 	CCachePath         string
 	KerberosConfigPath string
 	DisablePAFXFAST    bool
@@ -43,7 +47,38 @@ func (g GSSAPIConfig) masked() GSSAPIConfig {
 	if m.Password != "" {
 		m.Password = "*****"
 	}
+	if m.KeyTabContent != "" {
+		m.KeyTabContent = "*****"
+	}
 	return m
+}
+
+// materializeKeyTab decodes a base64 keytab into a 0600 file inside a 0700
+// temp directory. The file is not removed here: sarama reloads the keytab on
+// every broker authentication, so it must outlive client construction.
+func materializeKeyTab(content string) (string, error) {
+	trimmed := strings.TrimSpace(content)
+	raw, err := base64.StdEncoding.DecodeString(trimmed)
+	if err != nil {
+		raw, err = base64.RawStdEncoding.DecodeString(trimmed)
+	}
+	if err != nil {
+		return "", fmt.Errorf("gssapi: sasl_gssapi_keytab_content is not valid base64: %w", err)
+	}
+	if len(raw) == 0 {
+		return "", fmt.Errorf("gssapi: sasl_gssapi_keytab_content decoded to an empty keytab")
+	}
+
+	dir, err := os.MkdirTemp("", "kafka-keytab-*")
+	if err != nil {
+		return "", fmt.Errorf("gssapi: create temp dir for sasl_gssapi_keytab_content: %w", err)
+	}
+	path := filepath.Join(dir, "keytab")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("gssapi: write temp keytab for sasl_gssapi_keytab_content: %w", err)
+	}
+	return path, nil
 }
 
 // saramaConfig resolves defaults and returns a configuration that passes
@@ -64,6 +99,13 @@ func (g GSSAPIConfig) saramaConfig() (sarama.GSSAPIConfig, error) {
 	case g.KeyTabPath != "":
 		out.AuthType = sarama.KRB5_KEYTAB_AUTH
 		out.KeyTabPath = g.KeyTabPath
+	case g.KeyTabContent != "":
+		path, err := materializeKeyTab(g.KeyTabContent)
+		if err != nil {
+			return out, err
+		}
+		out.AuthType = sarama.KRB5_KEYTAB_AUTH
+		out.KeyTabPath = path
 	case g.Password != "":
 		out.AuthType = sarama.KRB5_USER_AUTH
 		out.Password = g.Password
